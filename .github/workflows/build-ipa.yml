@@ -1,0 +1,50 @@
+name: Build IPA
+
+"on":
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip source and build unsigned IPA
+        run: |
+          set -euo pipefail
+          unzip -o music-app-ios-source.zip -d _source
+          PROJECT_YML="$(find _source -name project.yml -print -quit)"
+          if [ -z "$PROJECT_YML" ]; then
+            echo "project.yml not found in music-app-ios-source.zip"
+            find _source -maxdepth 3 -type f
+            exit 1
+          fi
+          SRC_DIR="$(dirname "$PROJECT_YML")"
+          echo "Source directory: $SRC_DIR"
+          cd "$SRC_DIR"
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project MusicApp.xcodeproj -scheme MusicApp -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -derivedDataPath build build
+          APP_PATH="$(find build -name '*.app' -type d -print -quit)"
+          if [ -z "$APP_PATH" ]; then
+            echo "Built .app not found"
+            exit 1
+          fi
+          echo "App: $APP_PATH"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r "$GITHUB_WORKSPACE/MusicApp-unsigned.ipa" Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MusicApp-unsigned-ipa
+          path: MusicApp-unsigned.ipa
+          if-no-files-found: error
